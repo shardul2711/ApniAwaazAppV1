@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import { AssistantAction, LanguageCode } from '../../types';
 import { parseVoiceIntent } from './MockApiClient';
 
@@ -6,14 +7,29 @@ import { parseVoiceIntent } from './MockApiClient';
  * Apni Awaaz Production Backend API Client
  *
  * Configurable base URL:
+ * - Automatically detects Metro host PC IP (e.g. 10.154.98.110:8000) when running on physical devices via Expo Go.
  * - Android Emulator: http://10.0.2.2:8000
- * - Physical Android / iOS on local network: Set EXPO_PUBLIC_API_BASE_URL to your PC's LAN IP e.g. http://192.168.1.15:8000
  * - Web / iOS Simulator: http://localhost:8000
+ * - Override anytime via EXPO_PUBLIC_API_BASE_URL
  */
 export const getApiBaseUrl = (): string => {
   if (process.env.EXPO_PUBLIC_API_BASE_URL) {
     return process.env.EXPO_PUBLIC_API_BASE_URL;
   }
+
+  // Automatically detect host PC IP from Expo Metro bundler
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).manifest?.debuggerHost ||
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost;
+
+  if (hostUri) {
+    const hostIp = hostUri.split(':')[0];
+    if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
+      return `http://${hostIp}:8000`;
+    }
+  }
+
   return Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
 };
 
@@ -90,8 +106,8 @@ export class BackendApiClient {
         action: mappedAction,
         isBackend: true,
       };
-    } catch (err) {
-      console.warn('Backend unavailable, falling back to deterministic local mock:', err);
+    } catch (err: any) {
+      console.warn(`[ApniAwaaz] Backend unreachable at ${endpoint} (${err?.message || err}). Active fallback to deterministic local mock engaged.`);
       const localFallback = parseVoiceIntent(text, language);
       return {
         spokenResponse: localFallback.spokenResponse,
