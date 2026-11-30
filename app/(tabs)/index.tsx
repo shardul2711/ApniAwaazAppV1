@@ -20,6 +20,7 @@ import { VoiceOrb } from '../../src/components/voice/VoiceOrb';
 import { AccessibleButton } from '../../src/components/common/AccessibleButton';
 import { DemoBanner } from '../../src/components/common/DemoBanner';
 import { parseVoiceIntent } from '../../src/services/api/MockApiClient';
+import { BackendApiClient } from '../../src/services/api/BackendApiClient';
 import { speechService } from '../../src/services/speech/SpeechService';
 import { VoiceState } from '../../src/types';
 import { HitTargets, Radii } from '../../src/theme/tokens';
@@ -79,9 +80,23 @@ export default function HomeScreen() {
     }, 1000);
   };
 
-  const handleConfirmAction = () => {
+  const handleConfirmAction = async () => {
     speechService.stopSpeaking();
     if (activeAction) {
+      await BackendApiClient.confirmAction(activeAction.id, true);
+
+      // If dialer device action, trigger Android ACTION_DIAL
+      if (activeAction.type === 'call_contact' || (activeAction.type as string) === 'open_dialer') {
+        const phone = activeAction.details?.phone || activeAction.details?.phone_number || '+91 98712 34560';
+        try {
+          await Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`);
+          await BackendApiClient.reportDeviceActionResult(activeAction.id, 'ACTION_DIAL', true, { phone });
+        } catch (e) {
+          console.warn('Could not launch dialer:', e);
+          await BackendApiClient.reportDeviceActionResult(activeAction.id, 'ACTION_DIAL', false, undefined, String(e));
+        }
+      }
+
       addActivity({
         title: activeAction.title,
         subtitle: activeAction.summary,
@@ -95,19 +110,18 @@ export default function HomeScreen() {
     speechService.speak(successMsg, language);
   };
 
-  const handleSendTyped = () => {
+  const handleSendTyped = async () => {
     if (!typedText.trim()) return;
-    setTranscript(typedText);
+    const text = typedText;
+    setTranscript(text);
     setVoiceState('processing');
-    const currentTyped = typedText;
     setTypedText('');
-    setTimeout(() => {
-      const parsed = parseVoiceIntent(currentTyped, language);
-      setActiveAction(parsed.action);
-      setAssistantResponse(parsed.spokenResponse);
-      setVoiceState('review');
-      speechService.speak(parsed.spokenResponse, language);
-    }, 1200);
+
+    const res = await BackendApiClient.sendChatMessage(text, language);
+    setActiveAction(res.action);
+    setAssistantResponse(res.spokenResponse);
+    setVoiceState(res.action ? 'review' : 'ready');
+    speechService.speak(res.spokenResponse, language);
   };
 
   const stateTabs: { id: VoiceState; label: string }[] = [

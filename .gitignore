@@ -11,3 +11,6 @@ yarn-error.log*
 .env
 .env*.local
 expo-env.d.ts
+*.db
+*.sqlite
+*.sqlite3

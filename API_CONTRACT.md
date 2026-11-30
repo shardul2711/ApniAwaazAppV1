@@ -1,40 +1,59 @@
 # API Contract: Apni Awaaz Backend & Service Boundaries
 
-**Version:** 1.0.0  
-**Target Backend:** FastAPI + LangGraph / MCP Orchestrator  
-**Configurable Base URL:** `process.env.EXPO_PUBLIC_API_BASE_URL || 'https://api.apniawaaz.in/v1'`  
+**Version:** 2.0.0  
+**Target Backend:** Python FastAPI + LangGraph Orchestrator + MCP  
+**Configurable Base URL:**  
+- Android Emulator: `http://10.0.2.2:8000`  
+- Physical Android / iOS Device: `http://<YOUR_LAN_IP>:8000` (e.g. `http://192.168.1.15:8000`)  
+- iOS Simulator / Web: `http://localhost:8000`  
+- Environment Variable: `EXPO_PUBLIC_API_BASE_URL`  
 
 ---
 
 ## 1. Overview & Service Boundaries
 
-Apni Awaaz features an explicit client-service architecture. Every domain boundary is defined by a TypeScript interface. In frontend development or disconnected demo mode, calls route through `MockApiClient` which returns deterministic, realistic mock data and logs requests without executing real transactions.
-
-### Service Boundaries:
-1. `assistantService`: Natural language intent parsing, voice transcript handling, conversational state machine, action proposal, and confirmation execution.
-2. `contactsService`: Trusted family contacts CRUD, relationship tagging, and phone call confirmation requests.
-3. `remindersService`: Medication and daily routine reminders CRUD, snoozing, and local notification scheduling.
-4. `ridesService`: Ride / Auto Rickshaw estimates (pickup, destination, fare, ETA), booking confirmation, and live driver tracking.
-5. `foodService`: Grocery and food catalog items, search, cart calculation, order draft, confirmation, and status tracking.
-6. `medicineService`: Pharmacy search, verified medicine details, pack size, prescription check, and safe confirmed reorders.
-7. `activityService`: User action audit trail (draft, awaiting_confirmation, submitting, succeeded, failed, cancelled).
-8. `settingsService`: Multilingual preferences (Marathi, Hindi, English), dynamic text size, speech speed, high-contrast mode, and family companion links.
+Apni Awaaz features a modular client-server architecture:
+- **Frontend:** React Native Expo (Android-first) with Wispr Flow (`com.wispr.flowapp`) system-overlay voice dictation.
+- **Backend:** Python FastAPI located in `ApniAwaazApp/backend/` powered by a central LangGraph state machine and official Python MCP SDK.
+- **Safety Gate:** Consequential operations (ordering groceries, booking rides, initiating calls) strictly mandate explicit elder confirmation before execution.
 
 ---
 
-## 2. API Endpoints Specification
+## 2. Production REST API Endpoints Specification
 
-### A. Voice & Assistant Service (`/assistant`)
-- **POST `/assistant/converse`**
+### A. Health & Readiness
+- **GET `/health`**
+  - **Response:**
+    ```json
+    {
+      "status": "success",
+      "message": "Apni Awaaz Backend is healthy and running.",
+      "data": {
+        "status": "healthy",
+        "app": "Apni Awaaz Backend",
+        "version": "1.0.0",
+        "environment": "development",
+        "database": "connected"
+      }
+    }
+    ```
+- **GET `/ready`**
+  - Database connectivity probe.
+
+---
+
+### B. Conversational Voice & Chat (`/api/v1/chat`)
+- **POST `/api/v1/chat/message`**
+  - Receives final Wispr Flow dictation or typed text in Marathi, Hindi, or English.
   - **Request:**
     ```json
     {
-      "sessionId": "string",
-      "text": "Book an auto to the hospital",
-      "language": "hi | mr | en",
-      "context": {
-        "currentScreen": "home",
-        "elderName": "Meera"
+      "conversation_id": "conv-uuid-optional",
+      "message": "हॉस्पिटलसाठी रिक्षा बुक करा",
+      "language": "mr",
+      "user_context": {
+        "current_screen": "home",
+        "elder_name": "मीरा"
       }
     }
     ```
@@ -42,92 +61,113 @@ Apni Awaaz features an explicit client-service architecture. Every domain bounda
     ```json
     {
       "status": "success",
-      "message": "Auto booking details prepared",
-      "spokenResponse": "मैंने मैक्स अस्पताल के लिए ऑटो का विवरण तैयार कर दिया है। क्या मैं बुक कर दूँ?",
-      "action": {
-        "type": "book_ride",
-        "actionId": "act_ride_12345",
-        "lifecycle": "awaiting_confirmation",
-        "summary": "Auto to Max Super Speciality Hospital",
-        "details": {
-          "pickup": "Home (B-42 Green Park)",
-          "destination": "Max Super Speciality Hospital",
-          "fareEstimate": "₹85 - ₹95",
-          "vehicleType": "Auto Rickshaw"
-        }
+      "message": "Message processed successfully.",
+      "data": {
+        "conversation_id": "conv-uuid-12345",
+        "message": "मी Max Super Speciality Hospital साठी रिक्षाचे तपशील तयार केले आहेत...",
+        "spoken_response": "मी Max Super Speciality Hospital साठी रिक्षाचे तपशील तयार केले आहेत. अंदाजे भाडे ₹85 - ₹95 आहे. नक्की बुक करू का?",
+        "language": "mr",
+        "detected_intent": "ride_booking",
+        "action": {
+          "action_id": "act_ride_abc123",
+          "type": "book_ride",
+          "summary": "Auto to Max Super Speciality Hospital",
+          "spoken_summary": "...",
+          "requires_confirmation": true,
+          "payload": {
+            "pickup": "Home (B-42 Green Park)",
+            "destination": "Max Super Speciality Hospital",
+            "vehicle_type": "Auto Rickshaw",
+            "fare_estimate": "₹85 - ₹95",
+            "provider": "uber"
+          },
+          "status": "awaiting_confirmation",
+          "expires_at": "2026-11-30T18:30:00Z"
+        },
+        "data": null
       }
     }
     ```
-- **POST `/assistant/confirm-action`**
+
+---
+
+### C. Consequential Action Confirmation (`/api/v1/actions`)
+- **POST `/api/v1/actions/confirm`**
+  - Confirms or cancels a pending action with session ownership, expiration, and idempotency checks.
   - **Request:**
     ```json
     {
-      "actionId": "act_ride_12345",
+      "action_id": "act_ride_abc123",
       "confirmed": true,
-      "idempotencyKey": "idem_uuid_987"
+      "idempotency_key": "idem-uuid-999"
     }
     ```
   - **Response:**
     ```json
     {
-      "status": "succeeded",
-      "actionId": "act_ride_12345",
-      "result": {
-        "bookingId": "bk_auto_9901",
-        "driverName": "Ramesh Kumar",
-        "vehicleNumber": "DL 1RN 4482",
-        "etaMinutes": 4,
-        "driverPhone": "+919876543210"
+      "status": "success",
+      "message": "Action processed successfully.",
+      "data": {
+        "action_id": "act_ride_abc123",
+        "status": "succeeded",
+        "summary": "Auto to Max Super Speciality Hospital",
+        "result": {
+          "booking_id": "bk_auto_abc123",
+          "vehicle_type": "Auto Rickshaw",
+          "driver_name": "Ramesh Kumar",
+          "vehicle_number": "DL 1RN 4482",
+          "driver_phone": "+91 98765 43210",
+          "eta_minutes": 4,
+          "status": "arriving"
+        }
+      }
+    }
+    ```
+- **GET `/api/v1/actions/pending`**
+  - Returns active pending actions awaiting user confirmation.
+
+---
+
+### D. Android Device Actions Bridge (`/api/v1/device-actions`)
+- **POST `/api/v1/device-actions/result`**
+  - React Native reports native execution outcome (e.g. `ACTION_DIAL`).
+  - **Request:**
+    ```json
+    {
+      "action_id": "act_call_001",
+      "device_action_type": "ACTION_DIAL",
+      "success": true,
+      "result_data": { "launched": true },
+      "error_message": null
+    }
+    ```
+  - **Response:**
+    ```json
+    {
+      "status": "success",
+      "message": "Device action outcome recorded.",
+      "data": {
+        "action_id": "act_call_001",
+        "status": "succeeded",
+        "recorded": true
       }
     }
     ```
 
 ---
 
-### B. Trusted Contacts Service (`/contacts`)
-- **GET `/contacts`**: List trusted contacts with relationship type, phone number, and caregiver status.
-- **POST `/contacts`**: Add a new trusted contact.
-- **PUT `/contacts/{id}`**: Update existing contact details.
-- **DELETE `/contacts/{id}`**: Remove a contact.
+### E. Integrations (`/api/v1/integrations`)
+- **GET `/api/v1/integrations`**
+  - Lists verified integration providers:
+    1. `instamart` (Swiggy Instamart Official MCP)
+    2. `uber` (Uber Rides Demand API Adapter)
+    3. `namma_yatri` (Namma Yatri Open Mobility Adapter)
+    4. `android_device` (Native Android Phone Dialer & Contacts Bridge)
+- **GET `/api/v1/integrations/{provider}/status`**
+- **POST `/api/v1/integrations/{provider}/connect`**
 
 ---
 
-### C. Reminders Service (`/reminders`)
-- **GET `/reminders`**: List upcoming, completed, and snoozed reminders.
-- **POST `/reminders`**: Create reminder with title, category (`medicine` | `prayer` | `food` | `family` | `other`), time, repeat pattern.
-- **PATCH `/reminders/{id}/status`**: Mark complete (`completed`) or snooze (`snoozed`).
-- **DELETE `/reminders/{id}`**: Delete reminder.
-
----
-
-### D. Mobility / Rides Service (`/rides`)
-- **POST `/rides/estimate`**: Retrieve fare estimate and ETA for origin and destination.
-- **POST `/rides/book`**: Book cab/auto after explicit confirmation.
-- **GET `/rides/{bookingId}`**: Get real-time status of driver and vehicle.
-- **POST `/rides/{bookingId}/cancel`**: Cancel an active booking before arrival.
-
----
-
-### E. Medicine Assistance Service (`/medicines`)
-- **GET `/medicines/search?q={query}`**: Search verified catalog for tablets, capsules, or syrups.
-- **GET `/medicines/{id}`**: Medicine detail with dosage, pack size, manufacturer, instructions, and pharmacy availability.
-- **POST `/medicines/reorder`**: Prepare a prescription reorder draft (requires user confirmation).
-- **GET `/medicines/orders/{orderId}`**: Order status and pharmacy verification badge.
-
----
-
-### F. Food & Grocery Service (`/groceries`)
-- **GET `/groceries/items?category={category}`**: Fetch grocery staples (milk, atta, dal, vegetables).
-- **POST `/groceries/order`**: Prepare checkout draft with delivery address, total price, and item breakdown.
-- **GET `/groceries/orders/{orderId}`**: Delivery status (`confirmed`, `packing`, `dispatched`, `delivered`).
-
----
-
-### G. User Activity Service (`/activity`)
-- **GET `/activity`**: List recent actions with chronological timestamps, category, status badge, and human-readable summary.
-
----
-
-### H. Settings Service (`/settings`)
-- **GET `/settings`**: Retrieve user profile, selected language (`mr`, `hi`, `en`), text scale (`standard`, `large`, `xlarge`), speech speed (`slow`, `normal`, `fast`), high contrast boolean.
-- **PUT `/settings`**: Update user accessibility and language preferences.
+### F. User Activity Audit Trail (`/api/v1/activity`)
+- **GET `/api/v1/activity`**
+  - Returns chronological activity history log.

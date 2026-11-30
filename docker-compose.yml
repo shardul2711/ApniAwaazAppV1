@@ -1,0 +1,62 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: apni_awaaz_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: apni_awaaz
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d apni_awaaz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - apni_awaaz_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: apni_awaaz_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ENV=production
+      - DEBUG=False
+      - PORT=8000
+      - HOST=0.0.0.0
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/apni_awaaz
+      - DATABASE_URL_SYNC=postgresql://postgres:postgres@postgres:5432/apni_awaaz
+      - JWT_SECRET_KEY=apni-awaaz-super-secret-jwt-key-for-local-dev-min-32-chars
+      - ENCRYPTION_KEY=dGhpcy1pcy1hLXNhbXBsZS0zMi1ieXRlLWtleS0xMjM0NTY=
+      - LLM_PROVIDER=ollama
+      - LLM_MODEL=llama3.2
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - SWIGGY_MCP_URL=https://mcp.swiggy.com/im
+      - UBER_CLIENT_ID=
+      - UBER_CLIENT_SECRET=
+      - NAMMA_YATRI_BASE_URL=https://api.nammayatri.in
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - apni_awaaz_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  apni_awaaz_net:
+    driver: bridge

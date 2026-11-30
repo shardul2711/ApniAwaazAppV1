@@ -8,6 +8,7 @@ import {
   Pressable,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +20,7 @@ import { VoiceOrb } from '../../src/components/voice/VoiceOrb';
 import { AccessibleButton } from '../../src/components/common/AccessibleButton';
 import { DemoBanner } from '../../src/components/common/DemoBanner';
 import { parseVoiceIntent } from '../../src/services/api/MockApiClient';
+import { BackendApiClient } from '../../src/services/api/BackendApiClient';
 import { speechService } from '../../src/services/speech/SpeechService';
 import { HitTargets, Radii } from '../../src/theme/tokens';
 
@@ -57,46 +59,65 @@ export default function VoiceScreen() {
     }, 2500);
   };
 
-  const handleStopAndReview = () => {
+  const handleStopAndReview = async () => {
     speechService.stopSpeaking();
     setVoiceState('processing');
-    setTimeout(() => {
-      const parsed = parseVoiceIntent(transcript, language);
-      setActiveAction(parsed.action);
-      setAssistantResponse(parsed.spokenResponse);
-      setVoiceState('review');
-      speechService.speak(parsed.spokenResponse, language);
-    }, 1000);
+    const res = await BackendApiClient.sendChatMessage(transcript, language);
+    setActiveAction(res.action);
+    setAssistantResponse(res.spokenResponse);
+    setVoiceState(res.action ? 'review' : 'ready');
+    speechService.speak(res.spokenResponse, language);
   };
 
-  const handleConfirmAction = () => {
+  const handleConfirmAction = async () => {
     speechService.stopSpeaking();
     if (activeAction) {
+      // Consequential action confirmation
+      await BackendApiClient.confirmAction(activeAction.id, true);
+
+      // If phone call / dialer device action, trigger Android ACTION_DIAL
+      if (activeAction.type === 'call_contact' || (activeAction.type as string) === 'open_dialer') {
+        const phone = activeAction.details?.phone || activeAction.details?.phone_number || '+91 98712 34560';
+        try {
+          await Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`);
+          await BackendApiClient.reportDeviceActionResult(activeAction.id, 'ACTION_DIAL', true, { phone });
+        } catch (e) {
+          console.warn('Could not launch dialer:', e);
+          await BackendApiClient.reportDeviceActionResult(activeAction.id, 'ACTION_DIAL', false, undefined, String(e));
+        }
+      }
+
       addActivity({
         title: activeAction.title,
         subtitle: activeAction.summary,
-        category: activeAction.type === 'book_ride' ? 'ride' : 'medicine',
+        category: activeAction.type === 'book_ride' ? 'ride' : activeAction.type === 'order_grocery' ? 'grocery' : 'call',
         status: 'succeeded',
         icon: 'check-circle',
       });
     }
     setVoiceState('result');
-    speechService.speak(language === 'hi' ? 'कार्य पूरा हो गया है!' : 'Action completed successfully!', language);
+    speechService.speak(
+      language === 'hi'
+        ? 'कार्य पूरा हो गया है!'
+        : language === 'mr'
+        ? 'काम पूर्ण झाले आहे!'
+        : 'Action completed successfully!',
+      language
+    );
   };
 
-  const handleSendText = () => {
+  const handleSendText = async () => {
     if (!typedInput.trim()) return;
-    setTranscript(typedInput);
-    setVoiceState('processing');
     const text = typedInput;
+    setTranscript(text);
+    setVoiceState('processing');
     setTypedInput('');
-    setTimeout(() => {
-      const parsed = parseVoiceIntent(text, language);
-      setActiveAction(parsed.action);
-      setAssistantResponse(parsed.spokenResponse);
-      setVoiceState('review');
-      speechService.speak(parsed.spokenResponse, language);
-    }, 1200);
+
+    const res = await BackendApiClient.sendChatMessage(text, language);
+    setActiveAction(res.action);
+    setAssistantResponse(res.spokenResponse);
+    setVoiceState(res.action ? 'review' : 'ready');
+    speechService.speak(res.spokenResponse, language);
   };
 
   return (
